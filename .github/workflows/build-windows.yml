@@ -2,6 +2,11 @@ name: Build Cut Master for Windows
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'CutMaster_Complete_Project.zip'
+      - '.github/workflows/build-windows.yml'
 
 permissions:
   contents: read
@@ -12,22 +17,46 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
+      - name: Extract project archive
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -Path . -Filter "CutMaster_Complete_Project.zip" -Recurse | Select-Object -First 1
+          if (-not $zip) { throw "CutMaster_Complete_Project.zip was not found in the repository." }
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath "$env:GITHUB_WORKSPACE\project" -Force
+          Get-ChildItem "$env:GITHUB_WORKSPACE\project" -Recurse | Select-Object FullName
+
       - name: Install dependencies
+        shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
+          $requirements = Get-ChildItem "$env:GITHUB_WORKSPACE\project" -Filter "requirements.txt" -Recurse | Select-Object -First 1
+          if ($requirements) {
+            python -m pip install -r $requirements.FullName
+          }
+          python -m pip install pyinstaller
+
       - name: Build executable
+        shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name CutMaster cut_master.py
+          $entry = Get-ChildItem "$env:GITHUB_WORKSPACE\project" -Filter "cut_master.py" -Recurse | Select-Object -First 1
+          if (-not $entry) {
+            $entry = Get-ChildItem "$env:GITHUB_WORKSPACE\project" -Filter "*.py" -Recurse | Select-Object -First 1
+          }
+          if (-not $entry) { throw "No Python entry point (.py) was found in the uploaded ZIP." }
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name CutMaster $entry.FullName
+
       - name: Verify executable
         shell: pwsh
         run: |
           if (!(Test-Path "dist/CutMaster.exe")) { throw "CutMaster.exe was not created" }
           Get-Item "dist/CutMaster.exe" | Format-List Name,Length
+
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
